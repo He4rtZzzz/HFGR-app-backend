@@ -73,14 +73,14 @@ class FileDetectorAdapter:
                 return ModelState(
                     'not_trained',
                     False,
-                    detail='No checkpoint found and annotations are missing/insufficient: ' + '; '.join(ann.errors[:2]),
+                    detail='El modo normal requiere un checkpoint compatible y anotaciones suficientes: ' + '; '.join(ann.errors[:2]),
                     model_version=self.model_version,
                     experimental_candidate_available=candidate_available,
                 )
             return ModelState(
                 'not_trained',
                 False,
-                detail='No trained checkpoint found. Annotations exist but detector has not been trained/validated.',
+                detail='El modo normal requiere un checkpoint compatible.',
                 model_version=self.model_version,
                 experimental_candidate_available=candidate_available,
             )

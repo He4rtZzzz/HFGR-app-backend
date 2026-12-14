@@ -20,7 +20,7 @@ class FindingRepository:
     def get(self, finding_id: str) -> Finding | None:
         return self.db.get(Finding, finding_id)
 
-    def create_for_track(self, *, run_id: str, track_id: str, captured_at_ms: int, predicted_category: str, model_score: float, bbox: dict, model_version: str, evidence_path: str) -> Finding:
+    def create_for_track(self, *, finding_id: str, run_id: str, track_id: str, captured_at_ms: int, predicted_category: str, model_score: float, bbox: dict, model_version: str, evidence_path: str) -> Finding:
         # enforce domain rules
         if predicted_category not in CATEGORIES:
             raise ValueError("invalid predicted_category")
@@ -29,6 +29,7 @@ class FindingRepository:
         if bbox['x_min'] >= bbox['x_max'] or bbox['y_min'] >= bbox['y_max']:
             raise ValueError("invalid bbox")
         finding = Finding(
+            id=finding_id,
             run_id=run_id,
             clip_kind='defective',
             track_id=track_id,
@@ -41,8 +42,7 @@ class FindingRepository:
             review_status='pending',
         )
         self.db.add(finding)
-        self.db.commit()
-        self.db.refresh(finding)
+        self.db.flush()
         return finding
 
     def apply_review(self, finding: Finding, *, human_decision: str, human_category: str | None) -> Finding:

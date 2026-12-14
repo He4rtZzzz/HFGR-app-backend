@@ -123,51 +123,48 @@ def analyze_clip(
         status = 'findings' if any_det else 'no_findings'
         return ClipAnalysis(kind=kind, status=status, duration_ms=duration_ms, frames=frames_out, tracks=[])
 
-    # defective
-    for tr in tracks:
-        if tr.best_score < score_threshold:
-            continue
-        if repo is None:
-            raise RuntimeError('repository required for defective clip persistence')
-        finding_id = str(uuid.uuid4())
-        evidence_name = _save_evidence(tr.best_frame_bgr, evidence_dir, finding_id)
-        evidence_rel = f"evidence/{evidence_name}"  # relative to data dir
-        finding = repo.create_for_track(
-            run_id=run_id,
-            track_id=tr.track_id,
-            captured_at_ms=int(tr.best_ms),
-            predicted_category=tr.category,
-            model_score=float(tr.best_score),
-            bbox={k: float(v) for k, v in tr.best_bbox.items()},
-            model_version=model_version,
-            evidence_path=evidence_rel,
-        )
-        # If we created with generated id in DB different than ours, use DB id; but repo generates id.
-        # adjust evidence file name to DB id for consistency
-        # rename file
-        db_id = finding.id
-        if db_id != finding_id:
-            old = evidence_dir / evidence_name
-            new_name = f"{db_id}.jpg"
-            new = evidence_dir / new_name
-            if old.exists():
-                old.replace(new)
-            finding.evidence_path = f"evidence/{new_name}"
-            repo.db.add(finding)
-            repo.db.commit()
-            repo.db.refresh(finding)
-        persisted_tracks.append({
-            'id': finding.id,
-            'track_id': finding.track_id,
-            'predicted_category': finding.predicted_category,
-            'model_score': round(float(finding.model_score), 4),
-            'captured_at_ms': finding.captured_at_ms,
-            'bbox': {k: round(float(v), 6) for k, v in finding.bbox.items()},
-            'review_status': finding.review_status,
-            'human_decision': finding.human_decision,
-            'human_category': finding.human_category,
-            'evidence_url': f"/api/v1/findings/{finding.id}/evidence",
-        })
+    if repo is None:
+        raise RuntimeError('repository required for defective clip persistence')
+    created_evidence: list[Path] = []
+    try:
+        for tr in tracks:
+            if tr.best_score < score_threshold:
+                continue
+            finding_id = str(uuid.uuid4())
+            evidence_path = evidence_dir / f'{finding_id}.jpg'
+            if evidence_path.exists():
+                raise FileExistsError('Evidence file already exists')
+            created_evidence.append(evidence_path)
+            evidence_name = _save_evidence(tr.best_frame_bgr, evidence_dir, finding_id)
+            finding = repo.create_for_track(
+                finding_id=finding_id,
+                run_id=run_id,
+                track_id=tr.track_id,
+                captured_at_ms=int(tr.best_ms),
+                predicted_category=tr.category,
+                model_score=float(tr.best_score),
+                bbox={k: float(v) for k, v in tr.best_bbox.items()},
+                model_version=model_version,
+                evidence_path=f"evidence/{evidence_name}",
+            )
+            persisted_tracks.append({
+                'id': finding.id,
+                'track_id': finding.track_id,
+                'predicted_category': finding.predicted_category,
+                'model_score': round(float(finding.model_score), 4),
+                'captured_at_ms': finding.captured_at_ms,
+                'bbox': {k: round(float(v), 6) for k, v in finding.bbox.items()},
+                'review_status': finding.review_status,
+                'human_decision': finding.human_decision,
+                'human_category': finding.human_category,
+                'evidence_url': f"/api/v1/findings/{finding.id}/evidence",
+            })
+        repo.db.commit()
+    except Exception:
+        repo.db.rollback()
+        for path in created_evidence:
+            path.unlink(missing_ok=True)
+        raise
 
     status = 'findings' if persisted_tracks else 'no_findings'
     return ClipAnalysis(kind=kind, status=status, duration_ms=duration_ms, frames=frames_out, tracks=persisted_tracks)

@@ -32,7 +32,7 @@ def get_experimental_detector(request: Request) -> tuple[FileDetectorAdapter, Pa
     production_detector: FileDetectorAdapter = request.app.state.detector
     candidate_path = production_detector.latest_candidate_path()
     if candidate_path is None:
-        raise HTTPException(status_code=404, detail={'code': 'candidate_not_found', 'message': 'No unvalidated candidate checkpoint is available'})
+        raise HTTPException(status_code=404, detail={'code': 'candidate_not_found', 'message': 'No experimental candidate checkpoint is available'})
     candidate_stat = candidate_path.stat()
     cache_key = (str(candidate_path.resolve()), candidate_stat.st_mtime_ns, candidate_stat.st_size)
     cached = getattr(request.app.state, 'experimental_candidate_cache', None)
@@ -163,7 +163,11 @@ def run_simulation(detector: FileDetectorAdapter = Depends(get_detector), repo: 
 
 
 @router.post('/simulations/preview-candidate', response_model=ExperimentalPreviewResponse)
-def preview_candidate(candidate: tuple[FileDetectorAdapter, Path] = Depends(get_experimental_detector)):
+def preview_candidate(
+    save_findings: bool = False,
+    candidate: tuple[FileDetectorAdapter, Path] = Depends(get_experimental_detector),
+    repo: FindingRepository = Depends(get_repo),
+):
     candidate_detector, candidate_path = candidate
     try:
         list_clips(Path(settings.data_dir))
@@ -184,10 +188,10 @@ def preview_candidate(candidate: tuple[FileDetectorAdapter, Path] = Depends(get_
                 frame_stride_ms=preview_frame_stride_ms,
                 score_threshold=settings.score_threshold,
                 run_id=run_id,
-                repo=None,
+                repo=repo if save_findings and kind == 'defective' else None,
                 evidence_dir=Path(settings.data_dir) / 'evidence',
-                model_version=f'{settings.model_version}-experimental',
-                persist_defective=False,
+                model_version=f'{settings.model_version}-experimental:{candidate_path.name}',
+                persist_defective=save_findings,
             )
             frames = [
                 FrameResult(
@@ -201,6 +205,7 @@ def preview_candidate(candidate: tuple[FileDetectorAdapter, Path] = Depends(get_
                 duration_ms=analysis.duration_ms,
                 frames=frames,
                 detection_count=sum(len(frame.detections) for frame in frames),
+                findings_saved=len(analysis.tracks),
             ))
     except ValueError as error:
         if str(error) == 'invalid_video':
@@ -212,9 +217,14 @@ def preview_candidate(candidate: tuple[FileDetectorAdapter, Path] = Depends(get_
         raise HTTPException(status_code=500, detail={'code': 'experimental_preview_failed', 'message': 'Experimental preview failed due to an internal error'})
 
     return ExperimentalPreviewResponse(
+        persisted=save_findings,
         candidate_filename=candidate_path.name,
         sample_interval_ms=preview_frame_stride_ms,
-        warning='Predicciones experimentales no validadas. Pueden ser incorrectas y no se guardaron como hallazgos ni evidencias.',
+        warning=(
+            'Predicciones experimentales; requieren revisión humana. '
+            + ('Los hallazgos del clip defectuoso se guardaron para revisión humana.' if save_findings
+               else 'No se guardaron hallazgos ni evidencias.')
+        ),
         clips=results,
     )
 

@@ -6,7 +6,7 @@ Local FastAPI backend for the ceramic inspection prototype.
 - **Production inference requires a validated checkpoint.** Local annotations, videos, and model candidates are ignored by Git and may not exist in a fresh clone; inspect them before using any data-dependent command.
 - Without a validated checkpoint, the API reports `not_trained` from `GET /api/v1/model/status`.
 - `POST /api/v1/simulations/run` returns `503 model_not_trained` until a validated checkpoint exists.
-- If an explicitly approved experimental candidate is present, `POST /api/v1/simulations/preview-candidate` can test it without persisting findings/evidence or enabling normal simulation.
+- If an explicitly approved experimental candidate is present, `POST /api/v1/simulations/preview-candidate` tests it without persisting by default. The explicit `?save_findings=true` option saves defective-clip findings and evidence for human review, marked experimental; it does not enable normal simulation.
 - No fake detections, fake metrics, or fake training results are generated.
 - The folder names `images/good` and `images/defective` only label whole images; they do not supply defect boxes or categories.
 
@@ -107,7 +107,7 @@ Only with the owner's explicit approval, if real boxes cover all seven categorie
 .\backend\.venv\Scripts\python.exe backend\scripts\train_detector.py --data-dir backend\data --annotations backend\data\annotations\instances.video.json --training-scope video --experimental-no-validation --epochs 20
 ```
 
-This fits all selected images, reports no validation metrics, and saves only a timestamped candidate; it never replaces `detector.pt`. Test it only with the experimental preview. It may produce false positives, does not unlock normal simulation, and must not be reported as validated.
+This fits all selected images, reports no evaluation metrics, and saves only a timestamped candidate; it never replaces `detector.pt`. Use it in experimental inspection, with human review. It does not unlock normal simulation.
 
 The experimental preview samples no more often than once every two seconds and reports the actual interval. Inference uses CUDA when available (CPU otherwise); the loaded candidate adapter is reused until its checkpoint changes.
 

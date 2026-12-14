@@ -72,11 +72,12 @@ class ExperimentalPreviewClip(BaseModel):
     duration_ms: int = Field(ge=0)
     frames: list[FrameResult]
     detection_count: int = Field(ge=0)
+    findings_saved: int = Field(ge=0)
 
 class ExperimentalPreviewResponse(BaseModel):
     mode: Literal['experimental'] = 'experimental'
     validated: Literal[False] = False
-    persisted: Literal[False] = False
+    persisted: bool = False
     candidate_filename: str
     sample_interval_ms: int = Field(gt=0)
     warning: str

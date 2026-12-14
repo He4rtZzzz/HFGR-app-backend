@@ -124,6 +124,67 @@ def test_candidate_preview_is_not_persisted_and_does_not_unblock_simulation(tmp_
     assert normal_run.json()['code'] == 'model_not_trained'
 
 
+def test_candidate_can_save_defective_findings_without_enabling_normal_simulation(tmp_path):
+    app, data_dir = make_app(tmp_path, detector=FakeDetector())
+    write_dummy_video(data_dir / 'videos' / 'good' / 'good.mp4', frames=3)
+    write_dummy_video(data_dir / 'videos' / 'defective' / 'bad.mp4', frames=3)
+    candidate = FakeDetector()
+    detection = {'category': 'crack', 'score': 0.9, 'bbox': {'x_min': 0.1, 'y_min': 0.1, 'x_max': 0.2, 'y_max': 0.2}}
+    candidate.frames = [[detection], [detection]]
+    candidate_path = data_dir / 'models' / 'detector.candidate-test.pt'
+    app.dependency_overrides[routes.get_experimental_detector] = lambda: (candidate, candidate_path)
+    client = TestClient(app)
+
+    response = client.post('/api/v1/simulations/preview-candidate?save_findings=true')
+    assert response.status_code == 200
+    body = response.json()
+    assert body['validated'] is False
+    assert body['persisted'] is True
+    assert [clip['findings_saved'] for clip in body['clips']] == [0, 1]
+    assert body['clips'][0]['detection_count'] == 1
+    findings = client.get('/api/v1/findings').json()
+    assert findings['total'] == 1
+    finding = findings['items'][0]
+    assert finding['clip_kind'] == 'defective'
+    assert finding['review_status'] == 'pending'
+    assert finding['model_version'].endswith('-experimental:detector.candidate-test.pt')
+    assert client.get(finding['evidence_url']).status_code == 200
+    review = client.patch(f"/api/v1/findings/{finding['id']}/review", json={
+        'human_decision': 'defect_confirmed', 'human_category': 'crack',
+    })
+    assert review.status_code == 200
+    assert review.json()['human_decision'] == 'defect_confirmed'
+    assert client.post('/api/v1/simulations/run').status_code == 503
+
+
+def test_candidate_save_rolls_back_findings_and_evidence_on_failure(tmp_path, monkeypatch):
+    app, data_dir = make_app(tmp_path, detector=FakeDetector())
+    write_dummy_video(data_dir / 'videos' / 'good' / 'good.mp4', frames=3)
+    write_dummy_video(data_dir / 'videos' / 'defective' / 'bad.mp4', frames=3)
+    candidate = FakeDetector()
+    candidate.frames = [[], [
+        {'category': 'crack', 'score': 0.9, 'bbox': {'x_min': 0.1, 'y_min': 0.1, 'x_max': 0.2, 'y_max': 0.2}},
+        {'category': 'crack', 'score': 0.9, 'bbox': {'x_min': 0.6, 'y_min': 0.6, 'x_max': 0.8, 'y_max': 0.8}},
+    ]]
+    app.dependency_overrides[routes.get_experimental_detector] = lambda: (candidate, data_dir / 'models' / 'detector.candidate-test.pt')
+    original = routes.FindingRepository.create_for_track
+    calls = 0
+
+    def fail_second(self, **kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise RuntimeError('simulated database failure')
+        return original(self, **kwargs)
+
+    monkeypatch.setattr(routes.FindingRepository, 'create_for_track', fail_second)
+    client = TestClient(app)
+    response = client.post('/api/v1/simulations/preview-candidate?save_findings=true')
+    assert response.status_code == 500
+    assert client.get('/api/v1/findings').json()['total'] == 0
+    assert list((data_dir / 'evidence').iterdir()) == []
+
+
 def test_experimental_detector_cache_reuses_adapter_and_refreshes_new_checkpoint(tmp_path, monkeypatch):
     production_detector = FakeDetector()
     app, data_dir = make_app(tmp_path, detector=production_detector)
