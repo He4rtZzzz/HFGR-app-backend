@@ -1,0 +1,8 @@
+backend/.venv/
+backend/data/
+backend/.env
+!backend/.env.example
+**/__pycache__/
+**/*.py[cod]
+.pytest_cache/
+backend/.pytest_cache/
